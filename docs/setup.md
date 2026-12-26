@@ -25,7 +25,7 @@ The repository is a Nix flake (flakes must be enabled). Its development shell co
 - GNU `time` (runtime and peak memory) and `unbuffer` (from `expect`, used by `run_all_noodler.sh`);
 - Z3 as the `z3` tool of `run_bench.sh -t z3`;
 - `curl` and `zstd` for downloading benchmarks;
-- `cmake`, `git`, `gh` and a C++ compiler for building solver revisions;
+- `cmake`, `ccache`, `git`, `gh` and a C++ compiler for building solver revisions;
 - `just`, `nixd` and `nixfmt`.
 
 Enter the shell with one of:
