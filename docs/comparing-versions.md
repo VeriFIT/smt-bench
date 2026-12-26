@@ -34,6 +34,7 @@ It builds both revisions, claims CPUs (`scripts/cpu_slots.py`), and measures the
 - The first round runs all selected formulae, by default 40 of each `quick` benchmark. Later rounds repeat only the formulae that some build solved and that took at least `--min-time` seconds in some build; the others cannot show a change in speed.
 - A change that alters the search makes single formulae faster or slower by chance. Judge it on many formulae: raise `--sample`.
 - The rounds are kept in `results/ab-<timestamp>/`; `./scripts/ab.py report results/ab-<timestamp>` prints the comparison again.
+- To be able to continue after an interruption, name the run with `--output-dir <name>`, and then repeat the same command with `--resume`. The finished rounds are kept and the interrupted one is measured again; its partial results are moved to `interrupted/`. The commits, settings, benchmark lists, scripts and pycobench must be the same as at the start. The contents of the formulae are not checked.
 
 `scripts/cpu_slots.py` is a copy of the script in automata-lib-bench. Both use the same lock files, so measurements of both repositories stay on CPUs of their own. `just compare` uses the claimed CPUs when it is started through `scripts/cpu_slots.py`.
 

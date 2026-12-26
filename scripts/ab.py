@@ -16,6 +16,9 @@ the interval lies on one side of the threshold, or between -threshold and
 +threshold. The control against the base shows what the measurement makes of no
 change at all.
 
+An interrupted run continues with the same command and --output-dir NAME --resume.
+It keeps the finished rounds and repeats the interrupted one.
+
 usage: scripts/ab.py run BASE CANDIDATE [options]
        scripts/ab.py report results/<run>
 
@@ -26,11 +29,15 @@ gained; 2 execution error; 3 completed but inconclusive.
 import argparse
 import csv
 import datetime
+import fcntl
+import hashlib
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -308,7 +315,17 @@ def report(result, config, rounds, families):
 
 
 def run_step(directory, config, name, methods, *options):
-    """Runs scripts/compare_versions.sh into results/<run>/@name."""
+    """Runs scripts/compare_versions.sh into results/<run>/@name.
+
+    What an interrupted run left there is moved to results/<run>/interrupted/.
+    """
+    log_path = directory / f"{name}.log"
+    leftovers = [path for path in (directory / name, log_path) if path.exists()]
+    if leftovers:
+        (directory / "interrupted").mkdir(exist_ok=True)
+        saved = tempfile.mkdtemp(prefix=f"{name}-", dir=directory / "interrupted")
+        for path in leftovers:
+            path.rename(Path(saved) / path.name)
     command = [
         str(ROOT / "scripts/compare_versions.sh"),
         "--no-report",
@@ -326,14 +343,9 @@ def run_step(directory, config, name, methods, *options):
         f"{config['tool']}:"
         + ",".join(f"{config['commits'][r]}={label}" for r, label in methods.items())
     )
-    log_path = directory / f"{name}.log"
     with log_path.open("w") as log:
         status = subprocess.run(
-            command,
-            check=False,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
+            command, check=False, stdout=log, stderr=subprocess.STDOUT
         ).returncode
     if status != 0:
         sys.exit(f"error: {name} failed (exit {status}), see {log_path}")
@@ -351,15 +363,42 @@ def finished_rounds(directory, config):
     return rounds
 
 
+def formulae_to_repeat(config, rounds):
+    return [
+        name
+        for name, row in rounds[0].items()
+        if worth_repeating(row, config["min_time"])
+    ]
+
+
+def is_finished(config, rounds):
+    """Whether more rounds cannot change the result or are not needed."""
+    if not rounds:
+        return False
+    result = compare(rounds, config["min_time"], math.log1p(config["threshold"]))
+    return (
+        len(rounds) >= config["rounds"]
+        or not formulae_to_repeat(config, rounds)
+        or bool(result["different"])
+        or (
+            len(rounds) >= config["min_rounds"]
+            and not verdict(result).startswith("unclear")
+        )
+    )
+
+
 def measure(directory):
-    """Measures the rounds, on the claimed CPUs."""
+    """Measures the remaining rounds, on the claimed CPUs."""
     config = json.loads((directory / "ab.json").read_text())
     repeated = directory / "repeated.txt"
-    rounds = []
-    for index in range(config["rounds"]):
-        selection = (
-            config["selection"] if index == 0 else ["--instances", str(repeated)]
-        )
+    rounds = finished_rounds(directory, config)
+    while not is_finished(config, rounds):
+        selection = config["selection"]
+        if rounds:
+            names = formulae_to_repeat(config, rounds)
+            repeated.write_text("".join(f"{name}\n" for name in names))
+            selection = ["--instances", str(repeated)]
+        index = len(rounds)
         run_step(
             directory,
             config,
@@ -368,25 +407,12 @@ def measure(directory):
             *selection,
         )
         rounds.append(read_round(directory, config, index))
-        if index == 0:
-            names = [
-                n
-                for n, row in rounds[0].items()
-                if worth_repeating(row, config["min_time"])
-            ]
-            repeated.write_text("".join(f"{name}\n" for name in names))
         result = compare(rounds, config["min_time"], math.log1p(config["threshold"]))
         print(
             f"ab: round {index + 1}: {verdict(result)}, {result['timed']} of {result['formulae']} formulae timed",
             file=sys.stderr,
             flush=True,
         )
-        if not repeated.stat().st_size or result["different"]:
-            break
-        if index + 1 >= config["min_rounds"] and not verdict(result).startswith(
-            "unclear"
-        ):
-            break
     return 0
 
 
@@ -451,6 +477,56 @@ def resolver(tool, fetch_from):
     return resolve
 
 
+def fingerprint(instances):
+    """Hashes what decides, besides the settings, which formulae are measured and how."""
+    pycobench = ["git", "-C", str(ROOT / "harnesses/pycobench")]
+    digest = hashlib.sha256(json.dumps(ORDERS).encode())
+    for command in (["rev-parse", "HEAD"], ["diff", "--no-ext-diff", "HEAD"]):
+        digest.update(subprocess.check_output([*pycobench, *command]))
+    for path in (
+        *(ROOT / "scripts" / name for name in ("compare_versions.sh", "build_version.sh")),
+        *sorted((ROOT / "bin").glob("*.sh")),
+        *sorted((ROOT / "bench").glob("*.input")),
+        ROOT / "bench/benchmark_sets.sh",
+        *([Path(instances)] if instances else []),
+    ):
+        digest.update(f"{path.name} ".encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def lock_run(directory):
+    """Locks the run through stdin, which all commands inherit.
+
+    So the run stays locked as long as one of them measures, even if this process is killed.
+    """
+    lock = os.open(directory / ".ab.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"error: another process is measuring in {directory}")
+    os.dup2(lock, 0)
+    os.close(lock)
+
+
+def check_same_run(directory, config):
+    """Exits unless the run in @directory was started with @config."""
+    manifest = directory / "ab.json"
+    saved = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    if "fingerprint" not in saved:
+        sys.exit(f"error: {directory} does not record how it was started; cannot resume")
+    # The names of the revisions may differ, as long as the commits are the same.
+    changed = [
+        key
+        for key in config
+        if key not in ("base", "cand") and saved.get(key) != config[key]
+    ]
+    if "fingerprint" in changed:
+        changed[changed.index("fingerprint")] = "benchmark lists, scripts or pycobench"
+    if changed:
+        sys.exit(f"error: cannot resume, changed since the start: {', '.join(changed)}")
+
+
 def run(args):
     if not 2 <= args.min_rounds <= args.rounds <= MAX_ROUNDS:
         sys.exit(f"error: needs 2 <= --min-rounds <= --rounds <= {MAX_ROUNDS}")
@@ -460,8 +536,12 @@ def run(args):
         RESULTS.resolve()
     ):
         sys.exit("error: --output-dir must name a run under results")
-    if directory.exists():
-        sys.exit(f"error: {directory} already exists")
+    if args.resume and not args.output_dir:
+        sys.exit("error: --resume needs the --output-dir of the interrupted run")
+    if args.resume and not directory.is_dir():
+        sys.exit(f"error: no run to resume in {directory}")
+    if not args.resume and directory.exists():
+        sys.exit(f"error: {directory} already exists; continue it with --resume")
 
     resolve = resolver(args.tool, args.fetch_from)
     commits = {"base": resolve(args.base), "cand": resolve(args.candidate)}
@@ -511,18 +591,27 @@ def run(args):
         "threshold": args.threshold,
         "rounds": args.rounds,
         "min_rounds": args.min_rounds,
+        "fingerprint": fingerprint(args.instances),
     }
-    directory.mkdir(parents=True)
-    (directory / "ab.json").write_text(json.dumps(config, indent=2) + "\n")
+    if not args.resume:
+        directory.mkdir(parents=True)
+    lock_run(directory)
+    if args.resume:
+        check_same_run(directory, config)
+        if is_finished(config, finished_rounds(directory, config)):
+            return show(directory)
+    else:
+        (directory / "ab.json").write_text(json.dumps(config, indent=2) + "\n")
     # Build before claiming the CPUs, so that the compilers may use all of the others.
-    print(
-        f"ab: building and trying one formula of each benchmark (log: {directory}/build.log)",
-        file=sys.stderr,
-        flush=True,
-    )
-    run_step(
-        directory, config, "build", run_methods(config, 0), "--test-run", "--no-pin"
-    )
+    if not (directory / "build" / "done").is_file():
+        print(
+            f"ab: building and trying one formula of each benchmark (log: {directory}/build.log)",
+            file=sys.stderr,
+            flush=True,
+        )
+        run_step(
+            directory, config, "build", run_methods(config, 0), "--test-run", "--no-pin"
+        )
     memory = args.memory if args.memory is not None else 4 * args.jobs
     # One more CPU for pycobench itself.
     claim = [
@@ -619,6 +708,11 @@ def main():
     )
     sub.add_argument("--memory", type=float, help="GB to claim [4 times --jobs]")
     sub.add_argument("--output-dir", help="directory in results [ab-<timestamp>]")
+    sub.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue the interrupted run in --output-dir, started with the same arguments",
+    )
     for name, text in (
         ("report", "compare the finished rounds of a run again"),
         ("measure", argparse.SUPPRESS),
