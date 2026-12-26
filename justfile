@@ -43,6 +43,14 @@ compare *ARGS:
 compare-search *ARGS:
 	'{{ justfile_directory() }}/scripts/compare_search.py' {{ ARGS }}
 
+# Builds both, claims CPUs, measures in rounds with a second run of BASE as the control, and stops when the result is
+# clear. Exit status: 0 not slower, 1 slower, other answers or lost formulae, 2 error, 3 inconclusive.
+# Example: just ab devel my-branch --fetch-from ../z3-noodler
+# Decide whether the revision CANDIDATE of Z3-Noodler is faster than BASE; 'just ab --help' lists the options.
+[positional-arguments]
+ab *ARGS:
+	./scripts/ab.py run "$@"
+
 # Build one tool at one revision (tag, branch, commit) into 'build/bin/<tool>-<rev>'; '--mata REV' builds against another Mata.
 build-version REV TOOL="z3-noodler" *ARGS:
 	./scripts/build_version.sh {{ ARGS }} {{ TOOL }} {{ REV }}
@@ -58,6 +66,18 @@ report RUN *ARGS:
 # Remove the builds of 'compare' not rebuilt for DAYS days.
 clean-versions DAYS="30" *ARGS:
 	./scripts/clean_versions.sh --older-than {{ DAYS }} {{ ARGS }}
+
+# Run CMD, which keeps SLOTS CPUs busy, once that many compile slots are free. All builds of the user share the slots.
+# CMD gets JOBS and the like set to SLOTS. For tests and other long commands, but not for measurements, which claim
+# their CPUs with 'scripts/cpu_slots.py'. Example:
+# just heavy 4 make --jobs=4
+[no-cd]
+[positional-arguments]
+heavy SLOTS +CMD:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	[[ -n "${CCACHE_PREFIX:-}" ]] || { echo "error: run this in the Nix development shell" >&2; exit 1; }
+	exec "$CCACHE_PREFIX" --slots="$@"
 
 # Download the SMT-LIB string benchmarks into 'formulae/'.
 download:

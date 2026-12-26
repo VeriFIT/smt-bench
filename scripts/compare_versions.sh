@@ -407,16 +407,21 @@ echo "[!] $(wc -l < "$instances") instances of: ${benchmarks[*]}"
 
 # === Measurement ===
 
-# Prints <n> CPUs, one per physical core, skipping the core of CPU 0 where the
+# Prints <n> CPUs: of those claimed with scripts/cpu_slots.py, if it started this
+# script, and otherwise one per physical core, skipping the core of CPU 0 where the
 # kernel and interrupts tend to run.
 pinned_cpus() {
     local n=$1 cores count
-    [ -d /sys/devices/system/cpu/cpu0/topology ] || die "pinning needs Linux CPU topology in /sys; pass --no-pin"
-    cores=$(cat /sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list |
-        sed -E 's/[,-].*//' | sort -nu | grep -vx 0 || true)
+    if [ -n "${ALB_CPUS:-}" ]; then
+        cores=${ALB_CPUS//,/$'\n'}
+    else
+        [ -d /sys/devices/system/cpu/cpu0/topology ] || die "pinning needs Linux CPU topology in /sys; pass --no-pin"
+        cores=$(cat /sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list |
+            sed -E 's/[,-].*//' | sort -nu | grep -vx 0 || true)
+    fi
     count=$(printf '%s\n' "$cores" | grep -c . || true)
     [ "$count" -ge "$n" ] ||
-        die "--jobs $n exceeds the $count physical cores available for pinning; lower --jobs or pass --no-pin"
+        die "--jobs $n exceeds the $count cores available for pinning; lower --jobs or pass --no-pin"
     printf '%s\n' "$cores" | head -n "$n" | paste -sd' '
 }
 

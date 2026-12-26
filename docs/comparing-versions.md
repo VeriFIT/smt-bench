@@ -19,6 +19,24 @@ just compare v1.8.0 devel
 ./scripts/compare_versions.sh v1.8.0 devel
 ```
 
+## Is a change faster?
+
+`just compare` measures any number of builds once and leaves the reading of the tables to you. To decide whether one revision is faster than another, use `just ab`:
+
+```
+just ab devel my-branch --fetch-from ../z3-noodler          # ./scripts/ab.py run devel my-branch ...
+just ab devel devel --cand-mata my-mata-branch --fetch-mata-from ../mata
+just ab devel my-branch --benchmarks regex --sample 100 --timeout 60
+```
+
+It builds both revisions, claims CPUs (`scripts/cpu_slots.py`), and measures the base, the candidate and the base once more (the control) in rounds, until the 99% confidence interval of the change is clearly on one side of `--threshold` or the change is clearly smaller. The verdict is one of `faster`, `slower`, `mixed`, `no change`, `solves more`, `LOSES FORMULAE`, `DIFFERENT ANSWERS`, `unclear` and `too short to compare`.
+
+- The first round runs all selected formulae, by default 40 of each `quick` benchmark. Later rounds repeat only the formulae that some build solved and that took at least `--min-time` seconds in some build; the others cannot show a change in speed.
+- A change that alters the search makes single formulae faster or slower by chance. Judge it on many formulae: raise `--sample`.
+- The rounds are kept in `results/ab-<timestamp>/`; `./scripts/ab.py report results/ab-<timestamp>` prints the comparison again.
+
+`scripts/cpu_slots.py` is a copy of the script in automata-lib-bench. Both use the same lock files, so measurements of both repositories stay on CPUs of their own. `just compare` uses the claimed CPUs when it is started through `scripts/cpu_slots.py`.
+
 ## Specifying builds
 
 A build is `<rev>[=<label>]`, or `<tool>:<rev>[=<label>][,...]` for a tool other than Z3-Noodler. The first build is the baseline.
@@ -112,7 +130,7 @@ just build-version v1.8.0                       # ./scripts/build_version.sh z3-
 
 The binary is `build/bin/<tool>-<slug>`, where the slug defaults to the revision. A binary is reused as long as its commits and build mode match, so labels such as `devel`, whose commit moves, don't reuse a stale build.
 
-In the Nix shell, builds go through `ccache`, so a revision recompiles only what differs from the revisions built before. `CCACHE_DISABLE=1` builds without it. At most `COMPILE_SLOTS` compilers run at once, counted over all builds of the user, including those of Mata and Z3-Noodler in their development shells, and they stay off the CPUs that `scripts/cpu_slots.py` of [automata-lib-bench](https://github.com/VeriFIT/automata-lib-bench) has claimed. The default is seven eighths of the cores, and `JOBS` (compile jobs, not parallel runs) defaults to the same number; `COMPILE_SLOTS=0` removes the limit.
+In the Nix shell, builds go through `ccache`, so a revision recompiles only what differs from the revisions built before. `CCACHE_DISABLE=1` builds without it. At most `COMPILE_SLOTS` compilers run at once, counted over all builds of the user, including those of Mata and Z3-Noodler in their development shells, and they stay off the CPUs claimed with `scripts/cpu_slots.py`. The default is seven eighths of the cores, and `JOBS` (compile jobs, not parallel runs) defaults to the same number; `COMPILE_SLOTS=0` removes the limit. `just heavy <slots> <command>` makes any other command wait for that many free slots; do not use it for measurements.
 
 ## Cleaning builds
 
