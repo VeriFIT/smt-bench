@@ -59,6 +59,18 @@ report RUN *ARGS:
 clean-versions DAYS="30" *ARGS:
 	./scripts/clean_versions.sh --older-than {{ DAYS }} {{ ARGS }}
 
+# Run CMD, which keeps SLOTS CPUs busy, once that many compile slots are free. All builds of the user share the slots.
+# CMD gets JOBS and the like set to SLOTS. For tests and other long commands, but not for measurements, which claim
+# their CPUs with 'scripts/cpu_slots.py' of automata-lib-bench. Example:
+# just heavy 4 make --jobs=4
+[no-cd]
+[positional-arguments]
+heavy SLOTS +CMD:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	[[ -n "${CCACHE_PREFIX:-}" ]] || { echo "error: run this in the Nix development shell" >&2; exit 1; }
+	exec "$CCACHE_PREFIX" --slots="$@"
+
 # Download the SMT-LIB string benchmarks into 'formulae/'.
 download:
 	./download_smt_benchmarks.sh
