@@ -4,7 +4,7 @@ SMT benchmarking platform for string solvers, built on the [pycobench](https://g
 ## Documentation
 - [Setup](docs/setup.md): dependencies with Nix or without it, formulae, solvers.
 - [Running benchmarks](docs/running.md): `bench/run_bench.sh`, benchmark sets, engines, processing results.
-- [Comparing revisions](docs/comparing-versions.md): building and benchmarking revisions of Z3-Noodler with `scripts/compare_versions.sh`.
+- [Comparing revisions](docs/comparing-versions.md): building and benchmarking revisions of Z3-Noodler with `scripts/compare_versions.sh`, comparing the search of two binaries with `scripts/compare_search.py`.
 - [Memory limit](docs/memory-limit.md): the address-space limit and the optional cgroup limit (`--cgroup`).
 
 ## Quick start

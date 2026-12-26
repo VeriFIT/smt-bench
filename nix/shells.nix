@@ -58,6 +58,8 @@
           nixd
           nixfmt
         ];
+        # perf, for scripts/compare_search.py, exists only on Linux.
+        nativeBuildInputs = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.perf;
 
         env = {
           # 'uv run' uses the Nix environment instead of creating '.venv'.

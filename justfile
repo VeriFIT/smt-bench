@@ -36,6 +36,13 @@ process *ARGS:
 compare *ARGS:
 	./scripts/compare_versions.sh {{ ARGS }}
 
+# Prints the change of the executed instructions, which one run shows even on a busy machine.
+# Example: just compare-search build/bin/z3-noodler-before build/bin/z3-noodler-after --instances bench/matching.input --sample 100
+# Check whether two solver binaries search the same way; 'just compare-search --help' lists the options.
+[no-cd]
+compare-search *ARGS:
+	'{{ justfile_directory() }}/scripts/compare_search.py' {{ ARGS }}
+
 # Build one tool at one revision (tag, branch, commit) into 'build/bin/<tool>-<rev>'; '--mata REV' builds against another Mata.
 build-version REV TOOL="z3-noodler" *ARGS:
 	./scripts/build_version.sh {{ ARGS }} {{ TOOL }} {{ REV }}
