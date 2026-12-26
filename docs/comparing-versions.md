@@ -87,6 +87,22 @@ just report results/quick-2026-10-30-09-00-00 --baseline z3-noodler-after
 
 `report.sh` also takes `--metric NAME` (repeatable), `--formats pdf,png`, `--timeout N` and `--title TEXT`.
 
+## Comparing the search of two binaries
+For a change that should affect only the speed, `scripts/compare_search.py` (or `just compare-search`) answers in seconds
+what a comparison of times needs many repetitions for:
+```
+just compare-search build/bin/z3-noodler-before build/bin/z3-noodler-after --instances bench/matching.input --sample 100
+```
+It runs both binaries on every formula with `-st` and compares the counters of the search, such as the decisions and
+final checks. Where they agree, it prints the change of the number of executed instructions, counted by `perf` (Linux
+only). For the same binary, this number varies by about 0.1% per formula, whatever else the machine is doing.
+
+- Choose formulae that take at least a few tenths of a second; the start of the solver dominates the others.
+- Instructions do not show the effects of caches. Confirm a small change by a comparison of times.
+- If the search differs, use `just compare` on many formulae: single ones then change in both directions by chance.
+
+Exit status: 0 same search and answers, 1 different answers, 2 error, 3 different search.
+
 ## Building one revision
 
 ```
