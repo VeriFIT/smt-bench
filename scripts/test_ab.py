@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 
 import contextlib
+import fcntl
 import io
 import math
 import random
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -164,6 +168,107 @@ class RoundTest(unittest.TestCase):
                 self.assertEqual(
                     ab.report(result, self.config, len(rounds), {}), expected
                 )
+
+
+# Stands for scripts/compare_versions.sh: the candidate takes half the time. Fails in the step named in the file 'fail'.
+FAKE_COMPARE = """#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+output = sys.argv[sys.argv.index("--output-dir") + 1]
+directory = root / "results" / output
+directory.mkdir()
+with (root / "steps").open("a") as steps:
+    print(directory.name, file=steps)
+if (root / "fail").exists() and (root / "fail").read_text() == directory.name:
+    (directory / "partial").touch()
+    sys.exit(1)
+labels = [build.split("=")[1] for build in sys.argv[-1].split(":")[1].split(",")]
+header = ["name", *(f"z3-noodler-{l}-{m}" for l in labels for m in ("runtime", "result"))]
+row = [cell for l in labels for cell in ("1.0" if l.startswith("cand") else "2.0", "sat")]
+lines = [header, *(["f" + str(i), *row] for i in range(5))]
+(directory / "compare.csv").write_text("".join(";".join(line) + "\\n" for line in lines))
+(directory / "families.csv").write_text("name;family\\n" + "".join(f"f{i};x\\n" for i in range(5)))
+"""
+
+
+class ResumeTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for name in ("scripts", "bin", "bench", "results", "harnesses/pycobench"):
+            (self.root / name).mkdir(parents=True)
+        shutil.copy(ab.__file__, self.root / "scripts/ab.py")
+        repository = self.root / "harnesses/pycobench"
+        for name, text in (
+            ("compare_versions.sh", FAKE_COMPARE),
+            ("build_version.sh", f"#!/bin/sh\necho {repository}\n"),
+            (
+                "cpu_slots.py",
+                "import os, sys\ncommand = sys.argv[sys.argv.index('--') + 1:]\nos.execv(command[0], command)\n",
+            ),
+        ):
+            (self.root / "scripts" / name).write_text(text)
+            (self.root / "scripts" / name).chmod(0o755)
+        (self.root / "bench/quick.input").write_text("f0\n")
+        (self.root / "bench/benchmark_sets.sh").touch()
+        self.git = ["git", "-C", repository, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*self.git, "init", "--quiet"], check=True)
+        self.commit()
+
+    def commit(self):
+        subprocess.run([*self.git, "commit", "--quiet", "--allow-empty", "--message=x"], check=True)
+
+    def ab(self, *options, status):
+        command = [sys.executable, self.root / "scripts/ab.py", "run", "HEAD", "HEAD", "--output-dir=r", *options]
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def steps(self):
+        return (self.root / "steps").read_text().split()
+
+    def interrupt(self, step):
+        (self.root / "fail").write_text(step)
+        self.ab(status=ab.EXECUTION_ERROR)
+        (self.root / "fail").unlink()
+
+    def test_keeps_the_finished_rounds(self):
+        self.interrupt("round-2")
+        self.assertIn("**faster**", self.ab("--resume", status=0))
+        self.assertEqual(self.steps(), ["build", "round-1", "round-2", "round-2", "round-3"])
+        self.assertEqual(len(list(self.root.glob("results/r/interrupted/round-2-*/round-2/partial"))), 1)
+        # A finished run is only reported again.
+        self.assertIn("**faster**", self.ab("--resume", status=0))
+        self.assertEqual(len(self.steps()), 5)
+
+    def test_repeats_an_interrupted_build(self):
+        self.interrupt("build")
+        self.ab("--resume", status=0)
+        self.assertEqual(self.steps(), ["build", "build", "round-1", "round-2", "round-3"])
+
+    def test_refuses_another_comparison(self):
+        self.interrupt("round-2")
+        self.assertIn("changed since the start: options", self.ab("--resume", "--timeout=9", status=2))
+        (self.root / "bench/quick.input").write_text("f1\n")
+        self.assertIn("benchmark lists", self.ab("--resume", status=2))
+        (self.root / "bench/quick.input").write_text("f0\n")
+        self.commit()
+        self.assertIn("commits", self.ab("--resume", status=2))
+        self.assertEqual(self.steps(), ["build", "round-1", "round-2"])
+
+    def test_refuses_a_run_that_is_still_measured(self):
+        self.interrupt("round-2")
+        with (self.root / "results/r/.ab.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("another process", self.ab("--resume", status=2))
+        self.ab("--resume", status=0)
+
+    def test_does_not_overwrite_a_run(self):
+        self.interrupt("round-2")
+        self.assertIn("already exists", self.ab(status=2))
 
 
 if __name__ == "__main__":
