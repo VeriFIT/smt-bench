@@ -96,6 +96,8 @@ just build-version v1.8.0                       # ./scripts/build_version.sh z3-
 
 The binary is `build/bin/<tool>-<slug>`, where the slug defaults to the revision. A binary is reused as long as its commits and build mode match, so labels such as `devel`, whose commit moves, don't reuse a stale build.
 
+In the Nix shell, builds go through `ccache`, so a revision recompiles only what differs from the revisions built before. `CCACHE_DISABLE=1` builds without it. At most `COMPILE_SLOTS` compilers run at once, counted over all builds of the user, including those of Mata and Z3-Noodler in their development shells, and they stay off the CPUs that `scripts/cpu_slots.py` of [automata-lib-bench](https://github.com/VeriFIT/automata-lib-bench) has claimed. The default is seven eighths of the cores, and `JOBS` (compile jobs, not parallel runs) defaults to the same number; `COMPILE_SLOTS=0` removes the limit.
+
 ## Cleaning builds
 
 ```
