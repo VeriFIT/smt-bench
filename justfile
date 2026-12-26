@@ -67,10 +67,10 @@ report RUN *ARGS:
 clean-versions DAYS="30" *ARGS:
 	./scripts/clean_versions.sh --older-than {{ DAYS }} {{ ARGS }}
 
-# Run CMD, which keeps SLOTS CPUs busy, once that many compile slots are free. All builds of the user share the slots.
-# CMD gets JOBS and the like set to SLOTS. For tests and other long commands, but not for measurements, which claim
-# their CPUs with 'scripts/cpu_slots.py'. Example:
-# just heavy 4 make --jobs=4
+# All builds of the user share the slots. CMD gets JOBS and the like set to SLOTS. For tests and other long commands, but
+# not for measurements, which claim their CPUs with 'scripts/cpu_slots.py'.
+# Example: just heavy 4 make --jobs=4
+# Run CMD, which keeps SLOTS CPUs busy, once that many compile slots are free.
 [no-cd]
 [positional-arguments]
 heavy SLOTS +CMD:
